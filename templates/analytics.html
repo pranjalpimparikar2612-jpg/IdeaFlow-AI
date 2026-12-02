@@ -146,16 +146,18 @@
 <body>
 
     <!-- Header / Navbar -->
-    <nav class="analytics-nav sticky-top py-3 mb-4">
-        <div class="container d-flex justify-content-between align-items-center">
-            <div class="d-flex align-items-center gap-2">
-                <a href="/dashboard" class="btn btn-edu-outline py-2 px-3 fs-6">
-                    <i class="bi bi-arrow-left me-1"></i> Back to Dashboard
-                </a>
-            </div>
-            <span class="badge bg-indigo-subtle text-info border border-info-subtle px-3 py-2 rounded-pill fw-medium">
-                <i class="bi bi-stars me-1"></i> IdeaFlow <span class="gradient-text">AI Workspace</span>
-            </span>
+   
+<!-- Header / Navbar -->
+    <nav class="navbar library-nav py-3">
+        <div class="container">
+            <a class="navbar-brand fw-bold fs-4 text-white d-flex align-items-center gap-2" href="/dashboard">
+                <span class="brand-icon"><i class="bi bi-mortarboard-fill"></i></span>
+                <span>IdeaFlow <span class="gradient-text">AI</span></span>
+            </a>
+
+            <a href="/dashboard" class="btn btn-edu-outline px-3 py-2">
+                <i class="bi bi-arrow-left me-1"></i> Dashboard
+            </a>
         </div>
     </nav>
 
@@ -165,9 +167,10 @@
         <div class="d-flex flex-column flex-md-row justify-content-between align-items-start align-items-md-center mb-4 gap-3">
             <div>
                 <h2 class="fw-bold mb-1 text-white">Learning Analytics 📊</h2>
-                <p class="text-secondary mb-0">Track your daily progress, content creation, and active streaks.</p>
+                
             </div>
         </div>
+
 
         <!-- 4 Metric Cards -->
         <div class="row g-4 mb-4">
@@ -339,3 +342,4 @@
 </body>
 
 </html>
+

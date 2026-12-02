@@ -1,3 +1,4 @@
+import html
 import re
 from flask import send_file
 from PIL import Image
@@ -12,7 +13,6 @@ from gemini_ai import (
     generate_flashcards,
     ask_study_assistant
 )
-from note_evaluator import evaluate_notes
 from speech_to_text import transcribe_audio
 from youtube_downloader import download_audio
 from flask import send_file
@@ -32,7 +32,7 @@ from flask import redirect, url_for
 
 app = Flask(__name__)
 
-app.secret_key = os.getenv("SECRET_KEY")
+app.secret_key = "ideaflow_ai_secret_key"
 
 
 # Create upload folder if not exists
@@ -292,31 +292,14 @@ def upload():
 
 
 
-        
+        # Generate notes
 
-        # Generate Notes
+        start=time.time()
 
-        start = time.time()
 
         notes = generate_notes(
             transcript
         )
-
-        print(
-            "Gemini Time:",
-            time.time() - start
-        )
-
-        # Evaluate Notes
-        evaluation = evaluate_notes(
-            transcript,
-            notes
-        )
-
-        print("\n===== NOTE EVALUATION =====")
-        print(evaluation)
-        print("===========================\n")
-
         # Generate Quiz
         quiz = generate_quiz(transcript)
 
@@ -606,65 +589,6 @@ def delete_note(note_id):
 
 
 
-
-
-    # ---------------- PARSE QUIZ ---------------- #
-
-
-def parse_quiz(quiz_text):
-    quiz_data = []
-
-    blocks = quiz_text.strip().split("Question:")
-
-    for block in blocks:
-        block = block.strip()
-
-        if not block:
-            continue
-
-        lines = [
-            line.strip()
-            for line in block.splitlines()
-            if line.strip()
-        ]
-
-        if len(lines) < 6:
-            continue
-
-        question = lines[0]
-
-        options = [
-            lines[1],
-            lines[2],
-            lines[3],
-            lines[4]
-        ]
-
-        answer_line = lines[5]
-
-        correct_letter = (
-            answer_line
-            .replace("Answer:", "")
-            .strip()
-            .upper()
-        )
-
-        correct_option = ""
-
-        for option in options:
-            if option.upper().startswith(correct_letter):
-                correct_option = option
-                break
-
-        quiz_data.append({
-            "question": question,
-            "options": options,
-            "answer": correct_option,
-            "answer_letter": correct_letter
-        })
-
-    return quiz_data
-
 # ---------------- QUIZ ---------------- #
 
 @app.route("/quiz/<int:note_id>")
@@ -702,12 +626,13 @@ def quiz(note_id):
         note = cursor.fetchone()
 
         if not note:
+
             conn.close()
             return "Note not found."
 
-        quiz_text = generate_quiz(note["transcript"])
-
-        print("GENERATED QUIZ:")
+        quiz_text = generate_quiz(
+            note["transcript"]
+        )
         print(quiz_text)
 
         cursor.execute(
@@ -717,7 +642,7 @@ def quiz(note_id):
                 note_id,
                 quiz
             )
-            VALUES (?, ?)
+            VALUES (?,?)
             """,
             (
                 note_id,
@@ -729,11 +654,56 @@ def quiz(note_id):
 
     conn.close()
 
-    # Parse quiz using ONE common parser
-    quiz_data = parse_quiz(quiz_text)
+    # ---------------- PARSE QUIZ ---------------- #
 
-    print("PARSED QUIZ DATA:")
-    print(quiz_data)
+    quiz_data = []
+
+    blocks = quiz_text.strip().split("Question:")
+
+    for block in blocks:
+
+        block = block.strip()
+
+        if not block:
+            continue
+
+        lines = [line.strip() for line in block.splitlines() if line.strip()]
+
+        if len(lines) < 6:
+            continue
+
+        question = lines[0]
+
+        options = [
+            lines[1],
+            lines[2],
+            lines[3],
+            lines[4]
+        ]
+
+        answer_line = lines[5]
+
+        correct_letter = answer_line.replace("Answer:", "").strip()
+
+        correct_option = ""
+
+        for option in options:
+
+            if option.startswith(correct_letter):
+
+                correct_option = option
+                break
+
+        quiz_data.append({
+
+            "question": question,
+
+            "options": options,
+
+            "answer": correct_option,
+            "answer_letter": correct_letter
+
+        })
 
     return render_template(
         "quiz.html",
@@ -821,141 +791,86 @@ def quiz_history():
 
 
 # ---------------- VIEW QUIZ ---------------- #
+import json
+import re
 
 @app.route("/view_quiz/<int:quiz_id>")
 def view_quiz(quiz_id):
-
     conn = get_db()
     cursor = conn.cursor()
 
-    cursor.execute(
-        """
-        SELECT quiz
-        FROM quizzes
-        WHERE id=?
-        """,
-        (quiz_id,)
-    )
-
+    cursor.execute("SELECT quiz FROM quizzes WHERE id = ?", (quiz_id,))
     row = cursor.fetchone()
-
     conn.close()
 
     if not row:
         return "Quiz not found."
 
     quiz_text = row["quiz"]
+    quiz_data = []
 
-    # Use the SAME parser used by /quiz/<note_id>
-    quiz_data = parse_quiz(quiz_text)
+    # 1. Try JSON Parsing first
+    try:
+        parsed_json = json.loads(quiz_text)
+        if isinstance(parsed_json, list) and len(parsed_json) > 0:
+            quiz_data = parsed_json
+    except Exception:
+        pass
 
-    print("VIEW QUIZ ID:", quiz_id)
-    print("QUIZ TEXT:")
-    print(quiz_text)
-    print("PARSED DATA:")
-    print(quiz_data)
+    # 2. Advanced Parsing for Markdown/Plain Text
+    if not quiz_data:
+        # Normalize line endings
+        clean_text = quiz_text.replace('\r\n', '\n').strip()
 
-    return render_template(
-        "quiz.html",
-        quiz_data=quiz_data
-    )
+        # Split text into question blocks based on common question starts
+        raw_blocks = re.split(r'\n+(?=(?:\*\*|\*|\s)*(?:Question\s*\d+|\d+[\.\)]|Q\d+[\.\)]))', clean_text, flags=re.IGNORECASE)
 
+        for block in raw_blocks:
+            if not block.strip():
+                continue
 
+            lines = [l.strip() for l in block.strip().split('\n') if l.strip()]
+            if not lines:
+                continue
 
-# ---------------- FLASHCARDS ---------------- #
+            # Find Question line
+            q_text = lines[0]
+            # Clean formatting like **, 1., Question 1:
+            q_text = re.sub(r'^(\*\*|\*|\s)*(?:Question\s*\d+[\.\:]?|\d+[\.\)]|Q\d+[\.\)]?)\s*', '', q_text, flags=re.IGNORECASE)
+            q_text = q_text.replace('**', '').replace('*', '').strip()
 
-@app.route("/flashcards/<int:note_id>")
-def flashcards(note_id):
+            # Extract Options A, B, C, D
+            options = []
+            opt_matches = re.findall(r'(?:^|\n)\s*(?:\*\*|\*)*([A-D])[\.\)]\s*(.*?)(?=\n\s*(?:\*\*|\*)*[A-D][\.\)]|\n\s*(?:\*\*|\*)*(?:Correct\s*Answer|Answer|Ans)|$)', block, re.DOTALL | re.IGNORECASE)
 
+            for opt_let, opt_txt in opt_matches:
+                clean_opt_txt = opt_txt.replace('**', '').replace('*', '').strip()
+                clean_opt_txt = clean_opt_txt.split('\n')[0].strip()
+                options.append(f"{opt_let.upper()}) {clean_opt_txt}")
 
-    conn=get_db()
+            # Extract Correct Answer
+            correct_letter = "A"
+            ans_match = re.search(r'(?:Correct\s*Answer|Answer|Ans)\s*[:\-]?\s*(?:\*\*|\*)*([A-D])', block, re.IGNORECASE)
+            if ans_match:
+                correct_letter = ans_match.group(1).upper()
 
-    cursor=conn.cursor()
+            # Map correct answer full text
+            correct_ans = options[0] if options else ""
+            for opt in options:
+                if opt.startswith(correct_letter):
+                    correct_ans = opt
+                    break
 
+            # Add to list if question and options exist
+            if q_text and len(options) >= 2:
+                quiz_data.append({
+                    "question": q_text,
+                    "options": options[:4],
+                    "answer": correct_ans,
+                    "answer_letter": correct_letter
+                })
 
-
-    cursor.execute(
-        """
-        SELECT flashcards
-        FROM flashcards
-        WHERE note_id=?
-        """,
-        (note_id,)
-    )
-
-
-    existing=cursor.fetchone()
-
-
-
-    if existing:
-
-
-        conn.close()
-
-
-        return render_template(
-            "flashcards.html",
-            flashcards=existing["flashcards"]
-        )
-
-
-
-    cursor.execute(
-        """
-        SELECT transcript
-        FROM notes
-        WHERE id=?
-        """,
-        (note_id,)
-    )
-
-
-    note=cursor.fetchone()
-
-
-
-    if not note:
-
-        conn.close()
-
-        return "Note not found."
-
-
-
-    cards=generate_flashcards(
-        note["transcript"]
-    )
-
-
-
-    cursor.execute(
-        """
-        INSERT INTO flashcards
-        (
-        note_id,
-        flashcards
-        )
-        VALUES(?,?)
-        """,
-        (
-            note_id,
-            cards
-        )
-    )
-
-
-    conn.commit()
-
-    conn.close()
-
-
-
-    return render_template(
-        "flashcards.html",
-        flashcards=cards
-    )
-
+    return render_template("quiz.html", quiz_data=quiz_data, quiz_id=quiz_id)
 # ---------------- FLASHCARD HISTORY ---------------- #
 
 @app.route("/flashcards_history")
@@ -986,7 +901,31 @@ def flashcards_history():
         "flashcards_library.html",
         flashcards=flashcards
     )
+# ---------------- GET FLASHCARDS BY NOTE ID ---------------- #
 
+@app.route("/flashcards/<int:note_id>")
+def flashcards_by_note(note_id):
+    if "user" not in session:
+        return redirect("/login")
+
+    conn = get_db()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT flashcards 
+        FROM flashcards 
+        WHERE note_id = ? 
+        ORDER BY created_at DESC 
+        LIMIT 1
+    """, (note_id,))
+    
+    card = cursor.fetchone()
+    conn.close()
+
+    if not card:
+        return "Flashcards not found for this note."
+
+    return render_template("flashcards.html", flashcards=card["flashcards"])
 
 
 # ---------------- VIEW FLASHCARDS ---------------- #
@@ -1031,10 +970,10 @@ def view_flashcards(flashcard_id):
 
 @app.route("/library")
 def library():
+    if "user" not in session:
+        return redirect("/login")
 
-    return render_template(
-        "library.html"
-    )
+    return render_template("library.html")
 
 # ---------------- AI STUDY ASSISTANT ---------------- #
 
@@ -1259,8 +1198,8 @@ def download_pdf(note_id):
     story.append(Paragraph("<b>IdeaFlow AI Notes</b>", styles["Heading1"]))
     story.append(Paragraph(f"<b>Lecture:</b> {note['lecture_name']}", styles["Normal"]))
     story.append(Paragraph("<br/>", styles["Normal"]))
-    story.append(Paragraph(note["ai_notes"].replace("\n", "<br/>"), styles["Normal"]))
-
+    raw_notes = note["ai_notes"] or ""
+    story.append(Paragraph(html.escape(raw_notes).replace("\n", "<br/>"), styles["Normal"]))
     doc.build(story)
 
     buffer.seek(0)
@@ -1431,7 +1370,71 @@ def change_password():
 
     return render_template("change_password.html")
 
+def init_complete_db():
+    import sqlite3
+    conn = sqlite3.connect('users.db')
+    cursor = conn.cursor()
+    
+    # 1. Users Table
+    cursor.execute('''CREATE TABLE IF NOT EXISTS users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT,
+        email TEXT UNIQUE,
+        password TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )''')
+    
+    # 2. Notes Table
+    cursor.execute('''CREATE TABLE IF NOT EXISTS notes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_email TEXT,
+        user_id INTEGER,
+        title TEXT,
+        lecture_name TEXT,
+        content TEXT,
+        transcript TEXT,
+        ai_notes TEXT,
+        summary TEXT,
+        favorite INTEGER DEFAULT 0,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )''')
+    
+    # 3. Quizzes Table
+    cursor.execute('''CREATE TABLE IF NOT EXISTS quizzes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        note_id INTEGER,
+        user_email TEXT,
+        user_id INTEGER,
+        lecture_name TEXT,
+        quiz TEXT,
+        question TEXT,
+        options TEXT,
+        correct_answer TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )''')
+    
+    # 4. Flashcards Table (Symmetric with flashcards/flashcard column)
+    cursor.execute('''CREATE TABLE IF NOT EXISTS flashcards (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        note_id INTEGER,
+        user_email TEXT,
+        user_id INTEGER,
+        lecture_name TEXT,
+        flashcards TEXT,
+        flashcard TEXT,
+        front TEXT,
+        back TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+    )''')
+    
+    conn.commit()
+    conn.close()
+
+# App start hone par DB setup karein
+init_complete_db()
+
 # ---------------- RUN ---------------- #
+
 
 if __name__=="__main__":
 
